@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const SESSION_MS = 8 * 3600 * 1000;
 const MAX_BODY = 2 * 1024 * 1024;
 
-function create({ config, adminKey, limited, clientIp, safeEqual, trails }) {
+function create({ config, adminKey, limited, clientIp, safeEqual, trails, cookieName = 'ro_admin', town = null }) {
     const sessions = new Map(); // token -> caducitat
 
     const send = (res, code, obj, extra = {}) => {
@@ -23,7 +23,8 @@ function create({ config, adminKey, limited, clientIp, safeEqual, trails }) {
         req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(Object.assign(new Error('JSON no vàlid.'), { code: 400 })); } });
         req.on('error', reject);
     });
-    const cookieToken = req => (String(req.headers.cookie || '').match(/(?:^|;\s*)ro_admin=([a-f0-9]{48})/) || [])[1];
+    const cookieRe = new RegExp(`(?:^|;\\s*)${cookieName}=([a-f0-9]{48})`); // un nom per poble: les sessions no es trepitgen
+    const cookieToken = req => (String(req.headers.cookie || '').match(cookieRe) || [])[1];
     const authed = req => {
         const t = cookieToken(req), exp = t && sessions.get(t);
         if (!exp) return false;
@@ -50,7 +51,7 @@ function create({ config, adminKey, limited, clientIp, safeEqual, trails }) {
                 if (sessions.size > 50) sessions.delete(sessions.keys().next().value);
                 const token = crypto.randomBytes(24).toString('hex');
                 sessions.set(token, now + SESSION_MS);
-                return send(res, 200, { ok: true }, { 'Set-Cookie': `ro_admin=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}` }), true;
+                return send(res, 200, { ok: true }, { 'Set-Cookie': `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${isHttps(req) ? '; Secure' : ''}` }), true;
             }
             if (route === 'session' && req.method === 'GET') return send(res, 200, { authed: authed(req) }), true;
             if (!authed(req)) return send(res, 401, { error: 'Cal iniciar sessió.' }), true;
@@ -59,9 +60,10 @@ function create({ config, adminKey, limited, clientIp, safeEqual, trails }) {
             }
             if (route === 'logout' && req.method === 'POST') {
                 const t = cookieToken(req); if (t) sessions.delete(t);
-                return send(res, 200, { ok: true }, { 'Set-Cookie': 'ro_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' }), true;
+                return send(res, 200, { ok: true }, { 'Set-Cookie': cookieName + '=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' }), true;
             }
-            if (route === 'config' && req.method === 'GET') return send(res, 200, config.get()), true;
+            if (route === 'config' && req.method === 'GET') return send(res, 200, town ? { ...config.get(), mode: config.get().mode || 'auto', town: { name: town.name, parade: town.parade, base: town.base, center: town.center, eventLabel: town.event.label } } : config.get()), true;
+            if (town && route === 'mode' && req.method === 'POST') { config.setMode((await readJson(req)).mode); return send(res, 200, { ok: true }), true; }
 
             if (route === 'trails' && req.method === 'GET') return send(res, 200, { kings: trails.list() }), true;
             if (route === 'trails/clear' && req.method === 'POST') {

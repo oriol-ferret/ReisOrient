@@ -200,6 +200,19 @@ Entra a `https://el-teu-domini/tracker/admin` amb la clau `ADMIN_KEY` (si no la 
 - Els visitants reben els canvis sols: el mapa detecta que ha canviat la configuració i es recarrega.
 - Seguretat: sessió de 8 h en cookie `HttpOnly` + `SameSite=Strict`, límit de 8 intents cada 15 min per IP, i per modificar cal la capçalera `X-Requested-With`. Les rutes eliminades es conserven al servidor com a `*.geojson.deleted`.
 
+## Diversos pobles (Vilafranca del Penedès a `/reisorient`)
+
+El mateix contenidor serveix La Roca (`/tracker`) i els pobles de `towns.js`. Cada poble corre en un procés propi amb les
+seves dades a `DATA_PATH/<poble>` (posicions, rutes, reis, estadístiques): no es barreja res i, si un cau, es torna a
+engegar sol sense afectar La Roca. Les claus i els tokens (`ADMIN_KEY`, `STATS_KEY`, `PING_TOKEN`…) són compartits.
+
+- **EasyPanel**: al mateix servei, afegeix un domini amb el mateix host, camí `/reisorient` i port `8080` (com el de `/tracker`, sense treure el prefix).
+- **Traccar**: URL `https://mountainsolutions.es/reisorient/`, dispositius `Melcior`, `Gaspar` i `Baltasar`.
+- **Un sol enllaç**: simulació tot l'any i directe del 5 de gener a les 0 h al 6 a les 12 h (hora de Madrid). A
+  `/reisorient/admin` es pot forçar un mode o l'altre. `?directe=1` ensenya el directe només a qui obre l'enllaç, per provar els mòbils.
+- **Recorregut**: `ruta_vilafranca.geojson` (un tram per carrer, amb el nom a `properties.name`) només s'importa el primer cop; després es canvia des de `/reisorient/admin`.
+- `DISABLE_TOWNS=1` només engega La Roca.
+
 ## Estadístiques
 
 `/stats?key=…` té tres pestanyes: **Ara** (temps real i gràfiques), **Comparar** (dos dies hora per hora) i **Resum** (text per a la review, imprimible). Es conserven minuts 30 dies, hores 180 dies i dies 2 anys, i es poden descarregar en CSV (`/stats.csv?kind=minutes|hours|days`) o JSON.

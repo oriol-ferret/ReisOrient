@@ -80,6 +80,10 @@ dialog::backdrop{background:rgba(20,5,12,.5)}
     <div class="sp"><a class="btn sm" href="./" target="_blank" rel="noopener">Veure el mapa</a><button class="btn sm" id="logout">Tancar sessió</button></div>
   </div></div></header>
   <main><div class="wrap">
+    <div id="panelMode" class="item" style="margin-bottom:18px;flex-wrap:wrap" hidden>
+      <div class="grow"><div class="nm">Què veuen els visitants</div><div class="meta" id="modeNote"></div></div>
+      <select id="modeSel" aria-label="Què veuen els visitants"><option value="auto">Automàtic</option><option value="sim">Sempre simulació</option><option value="live">Sempre directe</option></select>
+    </div>
     <div id="panelRoutes">
       <div class="head"><h2>Rutes</h2><span class="hint" id="routesCount"></span><div class="sp"><button class="btn pri" id="addRoute">+ Afegir ruta</button></div></div>
       <div class="list" id="routeList"></div>
@@ -182,8 +186,26 @@ dialog::backdrop{background:rgba(20,5,12,.5)}
   async function load() {
     cfg = await api('GET', 'config');
     $('loginView').hidden = true; $('appView').hidden = false;
-    renderRoutes(); renderKings();
+    renderRoutes(); renderKings(); renderMode();
   }
+
+  // ---------- mode (només pobles amb un sol enllaç) ----------
+  function renderMode() {
+    const t = cfg.town; $('panelMode').hidden = !t;
+    if (!t) return;
+    document.querySelector('header.top h1').textContent = 'Administració · ' + t.name;
+    $('modeSel').value = cfg.mode;
+    const notes = {
+      auto: `Simulació tot l'any i directe el ${t.eventLabel} (fins l'endemà al migdia).`,
+      sim: 'Simulació sempre, encara que els mòbils enviïn posicions.',
+      live: 'Posicions reals dels mòbils, ara mateix.',
+    };
+    $('modeNote').replaceChildren(notes[cfg.mode] + ' Per provar els mòbils sense canviar el que veu tothom: ', el('a', { href: './?directe=1', target: '_blank', rel: 'noopener' }, 'obrir el directe'));
+  }
+  $('modeSel').addEventListener('change', async () => {
+    try { await api('POST', 'mode', { mode: $('modeSel').value }); toast('Desat'); } catch (e) { toast(e.message); }
+    await load();
+  });
 
   // ---------- pestanyes ----------
   function tab(which) {
@@ -208,7 +230,7 @@ dialog::backdrop{background:rgba(20,5,12,.5)}
         el('span', { class: 'sw', style: 'background:' + r.color }),
         el('div', { class: 'grow' },
           el('div', { class: 'nm' }, r.name),
-          el('div', { class: 'meta' }, k ? k : 'Sense rei assignat', ' · ',
+          el('div', { class: 'meta' }, cfg.town && cfg.town.parade ? 'Tots els reis' : k ? k : 'Sense rei assignat', ' · ',
             r.hasGeo ? el('span', {}, `${r.lengthKm} km · ${r.points} punts`) : el('span', { class: 'warn' }, 'sense traçat'),
             r.enabled === false ? ' · amagada' : '')),
         el('div', { class: 'acts' },
@@ -259,8 +281,9 @@ dialog::backdrop{background:rgba(20,5,12,.5)}
       sel.append(el('option', { value: k.id, disabled: !!used }, k.name + (used ? ` (ja a ${used.name})` : '')));
     });
     sel.value = r && r.tracker ? r.tracker : '';
+    sel.closest('label').hidden = !!(cfg.town && cfg.town.parade);
     $('routeDlg').showModal();
-    if (!map) { map = L.map('preview', { zoomControl: true }).setView([41.6, 2.33], 13); L.tileLayer('tiles/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' }).addTo(map); }
+    if (!map) { map = L.map('preview', { zoomControl: true }).setView(cfg.town ? cfg.town.center : [41.6, 2.33], 13); L.tileLayer('tiles/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap' }).addTo(map); }
     setTimeout(async () => {
       map.invalidateSize(); if (layer) { layer.remove(); layer = null; }
       if (r && r.hasGeo) {
@@ -295,7 +318,7 @@ dialog::backdrop{background:rgba(20,5,12,.5)}
       const route = cfg.routes.find(r => r.tracker === k.id);
       box.append(el('div', { class: 'item' },
         el('span', { class: 'sw', style: 'background:' + k.color }),
-        el('div', { class: 'grow' }, el('div', { class: 'nm' }, k.name), el('div', { class: 'meta' }, `Dispositiu: ${k.id} · ${k.icon === 'star' ? 'estrella' : 'corona'} · `, route ? route.name : 'sense ruta')),
+        el('div', { class: 'grow' }, el('div', { class: 'nm' }, k.name), el('div', { class: 'meta' }, `Dispositiu: ${k.id} · ${k.icon === 'star' ? 'estrella' : 'corona'} · `, cfg.town && cfg.town.parade ? 'recorregut comú' : route ? route.name : 'sense ruta')),
         el('div', { class: 'acts' },
           el('button', { class: 'btn sm', onclick: () => openKing(k) }, 'Editar'),
           el('button', { class: 'btn sm danger', onclick: () => confirmDel(`Eliminar «${k.name}»`, route ? `Té assignada la ${route.name}: treu-li primer l'assignació.` : 'Es deixarà de mostrar al mapa.', async () => { await api('DELETE', 'kings/' + k.id); await load(); toast('Rei eliminat'); }) }, 'Eliminar'))));

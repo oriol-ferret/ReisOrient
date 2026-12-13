@@ -43,16 +43,17 @@ function validateGeoJSON(input) {
         try { data = JSON.parse(input); } catch (e) { throw new Error('No és un JSON vàlid.'); }
     }
     if (!data || typeof data !== 'object') throw new Error('El GeoJSON ha de ser un objecte.');
-    const lines = [];
-    const addGeom = g => {
+    const lines = [], names = new Map(); // names: línia → nom del carrer (properties.name), si en té
+    const addLine = (c, name) => { lines.push(c); if (name && typeof name === 'string') names.set(c, cleanText(name, 60)); };
+    const addGeom = (g, name) => {
         if (!g || typeof g !== 'object') return;
-        if (g.type === 'LineString') lines.push(g.coordinates);
-        else if (g.type === 'MultiLineString') (g.coordinates || []).forEach(c => lines.push(c));
-        else if (g.type === 'GeometryCollection') (g.geometries || []).forEach(addGeom);
+        if (g.type === 'LineString') addLine(g.coordinates, name);
+        else if (g.type === 'MultiLineString') (g.coordinates || []).forEach(c => addLine(c, name));
+        else if (g.type === 'GeometryCollection') (g.geometries || []).forEach(x => addGeom(x, name));
         else if (g.type === 'Point' || g.type === 'MultiPoint' || g.type === 'Polygon' || g.type === 'MultiPolygon') throw new Error(`La ruta ha de ser una línia (LineString), no un ${g.type}.`);
     };
-    if (data.type === 'FeatureCollection') (data.features || []).forEach(f => addGeom(f && f.geometry));
-    else if (data.type === 'Feature') addGeom(data.geometry);
+    if (data.type === 'FeatureCollection') (data.features || []).forEach(f => addGeom(f && f.geometry, f && f.properties && f.properties.name));
+    else if (data.type === 'Feature') addGeom(data.geometry, data.properties && data.properties.name);
     else addGeom(data);
     if (!lines.length) throw new Error('No s\'ha trobat cap línia (LineString) al GeoJSON.');
 
@@ -71,7 +72,7 @@ function validateGeoJSON(input) {
             minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
             return [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6];
         });
-        return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: out } };
+        return { type: 'Feature', properties: names.get(coords) ? { name: names.get(coords) } : {}, geometry: { type: 'LineString', coordinates: out } };
     });
     return { geojson: { type: 'FeatureCollection', features }, points, lengthKm: Math.round(length / 10) / 100, bbox: [minLat, minLon, maxLat, maxLon] };
 }
@@ -83,7 +84,8 @@ function bboxOf(cfg) {
     return b;
 }
 
-function create({ dataDir, rootDir, onChange }) {
+// defaults: { kings, routes } inicials d'un poble de towns.js (per defecte, els de La Roca)
+function create({ dataDir, rootDir, onChange, defaults }) {
     const FILE = path.join(dataDir, 'config.json');
     const ROUTES_DIR = path.join(dataDir, 'routes');
     fs.mkdirSync(ROUTES_DIR, { recursive: true });
@@ -101,8 +103,8 @@ function create({ dataDir, rootDir, onChange }) {
     }
 
     function seed() {
-        cfg = { version: 0, kings: DEFAULT_KINGS.map(k => ({ ...k })), routes: [] };
-        for (const d of DEFAULT_ROUTES) {
+        cfg = { version: 0, kings: (defaults ? defaults.kings : DEFAULT_KINGS).map(k => ({ ...k })), routes: [] };
+        for (const d of (defaults ? defaults.routes : DEFAULT_ROUTES)) {
             const r = { id: d.id, name: d.name, color: d.color, tracker: d.tracker, enabled: true, hasGeo: false, points: 0, lengthKm: 0, bbox: null };
             try {
                 const v = validateGeoJSON(fs.readFileSync(path.join(rootDir, d.seed), 'utf8'));
@@ -188,6 +190,11 @@ function create({ dataDir, rootDir, onChange }) {
             cfg.routes.splice(i, 1);
             try { fs.renameSync(routeFile(id), routeFile(id) + '.deleted'); } catch (e) { /* res */ } // es conserva una còpia per si cal recuperar-la
             save();
+        },
+        // Pobles amb un sol enllaç: auto (directe el dia de l'esdeveniment) | sim | live
+        setMode(mode) {
+            if (!['auto', 'sim', 'live'].includes(mode)) throw new Error('Mode no vàlid.');
+            cfg.mode = mode; save();
         },
         reorder(ids) {
             if (!Array.isArray(ids) || ids.length !== cfg.routes.length || new Set(ids).size !== ids.length || !ids.every(findRoute)) throw new Error('Ordre no vàlid.');

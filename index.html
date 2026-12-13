@@ -553,6 +553,41 @@
         /* Zoom i «Casa meva» a baix a la dreta, per sobre de la targeta de seguiment */
         .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin-bottom: var(--dock-h, 10px); }
 
+        /* ===== Cavalcada amb un sol recorregut (pobles de towns.js) ===== */
+        body.is-parade .routes-ctl { display: none; }
+        body.is-parade .header__subtitle { display: block; }
+        body.is-parade.is-sim .status-badge, body.is-parade.is-sim .refresh-btn { display: none; }
+        .parade-card {
+            display: grid; gap: 2px; text-align: left; color: #202124; background: #fff; border-radius: 12px; padding: 6px 8px 8px;
+            box-shadow: 0 1px 3px rgba(60,64,67,.3), 0 4px 8px 3px rgba(60,64,67,.15);
+        }
+        .pr-head, .pr-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 66px 78px; gap: 8px; align-items: center; padding: 4px 6px; }
+        .parade-card.no-spot .pr-head, .parade-card.no-spot .pr-row { grid-template-columns: 30px minmax(0, 1fr) 78px; }
+        .pr-head { min-height: 32px; font-size: 0.78rem; color: #5f6368; }
+        body.is-parade .dock-min { left: 11px; right: auto; top: 4px; } /* sobre la columna de les corones: no roba amplada als temps */
+        .pr-head b { font-weight: 600; text-align: right; }
+        .pr-row {
+            width: 100%; min-height: 46px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit;
+            text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+        }
+        .pr-row:hover { background: #f6f2ee; }
+        .pr-row:focus-visible, .pr-cta:focus-visible { outline: 2px solid var(--burgundy); outline-offset: -2px; }
+        .pr-disc { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--c); color: #fff; }
+        .pr-disc svg { width: 17px; height: 17px; }
+        .pr-who { min-width: 0; }
+        .pr-name, .pr-street { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pr-name { font-weight: 700; font-size: 0.92rem; line-height: 1.25; }
+        .pr-street { font-size: 0.78rem; color: #5f6368; }
+        .pr-t { text-align: right; font-weight: 700; font-size: 0.95rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .pr-t.is-word { font-weight: 500; font-size: 0.8rem; color: #5f6368; }
+        .pr-cta { margin: 6px 6px 2px; min-height: 44px; border: 0; border-radius: 10px; background: var(--burgundy); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+        .pr-note { margin: 4px 6px 0; font-size: 0.8rem; color: #5f6368; }
+        .place-tag {
+            width: max-content; transform: translate(-50%, -100%); padding: 5px 11px; border-radius: 14px; font: 700 0.8rem 'Outfit', sans-serif;
+            background: var(--burgundy-dark); color: var(--cream); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); white-space: nowrap;
+        }
+        .place-tag.is-start { background: #fff; color: var(--burgundy-dark); }
+
         /* ===== Responsive ===== */
         @media (max-width: 400px) {
             .header h1 {
@@ -642,17 +677,21 @@
         // 🔧 CONFIGURACIÓ — EDITA AQUESTS VALORS
         // ============================================================
 
+        // Poble que ha servit la pàgina (null a La Roca). PARADE: tots els reis fan el mateix recorregut fins a l'Ajuntament.
+        const TOWN = (() => { try { return JSON.parse(document.getElementById('app-config').textContent).town || null; } catch (e) { return null; } })();
+        const PARADE = !!(TOWN && TOWN.parade);
+
         const CONFIG = {
             // 📍 Centre del mapa (coordenades de La Roca del Vallès)
-            mapCenter: [41.5845, 2.3255],  // La Roca del Vallès
-            mapZoom: 16,
+            mapCenter: TOWN ? TOWN.center : [41.5845, 2.3255],  // La Roca del Vallès
+            mapZoom: TOWN ? TOWN.zoom : 16,
 
             // Camps en format Traccar App
             latField: "latitude",
             lngField: "longitude",
 
             // 🛤️ Rastre / Trail
-            paradeSpeedMps: 0.6,        // Ritme habitual de la cavalcada (m/s) si encara no hi ha prou dades
+            paradeSpeedMps: TOWN ? TOWN.speedMps : 0.6,        // Ritme habitual de la cavalcada (m/s) si encara no hi ha prou dades
             trailMaxHours: 24,          // El rastre es conserva sencer tot el dia (inici inclòs)
             trailColor: '#f5d060',      // Color daurat (base)
             trailWeight: 4,             // Gruix de la línia
@@ -758,7 +797,8 @@
                 .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
                 .then(data => {
                     L.geoJSON(data, {
-                        style: { color: route.color, weight: 4, opacity: route.tracker ? 0.3 : 0.7, dashArray: '6, 6', lineCap: 'round' },
+                        style: PARADE ? { color: route.color, weight: 7, opacity: 0.8, lineCap: 'round', lineJoin: 'round' }
+                            : { color: route.color, weight: 4, opacity: route.tracker ? 0.3 : 0.7, dashArray: '6, 6', lineCap: 'round' },
                         onEachFeature: (_, l) => l.bindTooltip(route.name, { sticky: true, className: 'route-tip' }),
                     }).addTo(layer);
                     prepareRoute(route, data);
@@ -868,13 +908,16 @@
             });
         }
 
-        let firstUpdate = true;
+        let firstUpdate = !PARADE; // amb un sol recorregut, l'enquadrament inicial és el recorregut sencer
 
         // El nom del carrer el resol el servidor (amb memòria cau i límit de ritme cap a OpenStreetMap):
         // així milers de visitants no saturen Nominatim i totes les peticions compartides són idèntiques.
         async function fetchStreetName(lat, lng, kingId) {
             const king = kingsState[kingId];
             if (typeof isKingShown === 'function' && !isKingShown(kingId)) return king.currentStreet;
+            // El recorregut porta els noms dels carrers: sobre la ruta no cal preguntar-los a ningú
+            const known = PARADE && streetOnRoute(kingId);
+            if (known) { king.currentStreet = known; return known; }
             const t = Date.now();
             if (t - king.lastAddressFetch < 12000) return king.currentStreet;
             king.lastAddressFetch = t;
@@ -975,6 +1018,7 @@
         function drawTrail(kingId) {
             const king = kingsState[kingId];
             king.trailGroup.clearLayers();
+            if (PARADE) return drawParadeDone(); // tots trepitgen els mateixos carrers: un sol rastre, fins al primer rei
 
             if (king.trailPoints.length < 2) return;
 
@@ -1009,21 +1053,27 @@
         // ============================================================
         // 📐 RUTES: posició del rei sobre la ruta i distància fins a casa
         // ============================================================
-        const SIM = new URLSearchParams(location.search).has('sim') || /\/demo\/?$/.test(location.pathname);
+        // Als pobles hi ha un sol enllaç i el servidor diu si toca simulació o directe. ?directe=1 força el directe (proves amb els mòbils).
+        const FORCE_LIVE = !!TOWN && new URLSearchParams(location.search).has('directe');
+        const SIM = new URLSearchParams(location.search).has('sim') || /\/demo\/?$/.test(location.pathname) || (!!TOWN && APP_CONFIG.mode === 'sim' && !FORCE_LIVE);
         if (SIM) document.body.classList.add('is-sim');
+        if (PARADE) document.body.classList.add('is-parade');
 
         function prepareRoute(route, geo) {
-            const pts = [];
+            const pts = [], names = [];
+            let street = '';
+            const add = c => { pts.push([c[1], c[0]]); names.push(street); };
             const walk = o => {
                 if (o.type === 'FeatureCollection') o.features.forEach(walk);
-                else if (o.type === 'Feature') walk(o.geometry);
-                else if (o.type === 'LineString') o.coordinates.forEach(c => pts.push([c[1], c[0]]));
-                else if (o.type === 'MultiLineString') o.coordinates.forEach(l => l.forEach(c => pts.push([c[1], c[0]])));
+                else if (o.type === 'Feature') { street = (o.properties && o.properties.name) || ''; walk(o.geometry); }
+                else if (o.type === 'LineString') o.coordinates.forEach(add);
+                else if (o.type === 'MultiLineString') o.coordinates.forEach(l => l.forEach(add));
             };
             walk(geo);
             const cum = [0];
             for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + L.latLng(pts[i - 1]).distanceTo(pts[i]));
             route.coords = pts;
+            route.names = names; // carrer de cada vèrtex (si el GeoJSON en porta)
             route.cum = cum;
             route.length = cum[cum.length - 1] || 0;
         }
@@ -1132,17 +1182,21 @@
         const now = () => Date.now() + clockOffset;
         const fmtAge = ts => { const s = Math.max(0, Math.round((now() - ts) / 1000)); return s < 60 ? `fa ${s} s` : `fa ${Math.round(s / 60)} min`; };
         const fmtClock = d => d.toLocaleTimeString('ca-ES', { hour: '2-digit', minute: '2-digit' });
-        const routeOf = kingId => ROUTES.find(r => r.tracker === kingId && r.coords);
+        const routeOf = kingId => ROUTES.find(r => (PARADE || r.tracker === kingId) && r.coords);
 
         // ============================================================
         // 🏠 CASA, RUTA I REI QUE SEGUEIXES (es desa només al dispositiu)
         // ============================================================
         const HOUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 2 12h3v8h5v-5h4v5h5v-8h3z"/></svg>';
+        const PIN_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>';
         const memStore = {};
         const store = {
-            get(k) { try { return SIM ? (memStore[k] ?? null) : localStorage.getItem(k); } catch (e) { return memStore[k] ?? null; } },
-            set(k, v) { memStore[k] = v; if (!SIM) try { localStorage.setItem(k, v); } catch (e) { /* mode privat */ } },
-            del(k) { delete memStore[k]; if (!SIM) try { localStorage.removeItem(k); } catch (e) { /* res */ } },
+            // Cada poble té les seves claus (comparteixen domini). El punt marcat durant la simulació d'un poble es conserva per al dia bo.
+            key: k => (TOWN ? `${k}_${TOWN.id}` : k),
+            mem: SIM && !TOWN,
+            get(k) { try { return this.mem ? (memStore[k] ?? null) : localStorage.getItem(this.key(k)); } catch (e) { return memStore[k] ?? null; } },
+            set(k, v) { memStore[k] = v; if (!this.mem) try { localStorage.setItem(this.key(k), v); } catch (e) { /* mode privat */ } },
+            del(k) { delete memStore[k]; if (!this.mem) try { localStorage.removeItem(this.key(k)); } catch (e) { /* res */ } },
         };
 
         let home = null;
@@ -1155,7 +1209,7 @@
         let routesLoaded = false;
 
         // Un cop hi ha casa, només importa la ruta (i el rei) que hi passa
-        const followed = () => (home && homeKing) ? homeKing : favorite;
+        const followed = () => PARADE ? null : (home && homeKing) ? homeKing : favorite;
         const onlyMine = () => !!(home && homeKing && !showAll);
         const isKingShown = id => !onlyMine() || id === homeKing;
 
@@ -1165,7 +1219,7 @@
 
         function computeHomeKing() {
             homeKing = null;
-            if (!home) return;
+            if (!home || PARADE) return; // amb un sol recorregut hi passen tots
             let best = null;
             for (const r of ROUTES) {
                 if (!r.tracker || !r.coords) continue;
@@ -1201,13 +1255,14 @@
             homeFab.classList.toggle('has-home', !!home);
             if (home) {
                 homeMarker = L.marker([home.lat, home.lng], {
-                    icon: L.divIcon({ className: '', html: `<div class="home-marker">${HOUSE_SVG}</div>`, iconSize: [36, 36], iconAnchor: [18, 18] }),
+                    icon: L.divIcon({ className: '', html: `<div class="home-marker">${PARADE ? PIN_SVG : HOUSE_SVG}</div>`, iconSize: [36, 36], iconAnchor: [18, 18] }),
                     keyboard: false,
-                }).addTo(map).bindTooltip('Casa teva');
+                }).addTo(map).bindTooltip(PARADE ? 'On ets' : 'Casa teva');
             }
         }
 
         function fitHomeAndKing() {
+            if (PARADE) return fitParade();
             const k = homeKing && kingsState[homeKing];
             if (home && k && k.marker) map.fitBounds(L.latLngBounds([[home.lat, home.lng], k.marker.getLatLng()]), { padding: [60, 60], maxZoom: 18 });
             else if (home) map.panTo([home.lat, home.lng]);
@@ -1219,7 +1274,7 @@
             ROUTES.forEach(r => { r.hp = null; });
             drawHome();
             refreshAll();
-            if (persist) track('home', { r: homeKing || 'cap' }); // només la ruta (demanda per ruta), mai la ubicació
+            if (persist) track('home', { r: PARADE ? (nearSpot() ? ROUTES[0].id : 'cap') : homeKing || 'cap' }); // només la ruta (demanda per ruta), mai la ubicació
         }
 
         function clearHome() {
@@ -1267,7 +1322,8 @@
                 drawTrail(id);
                 if (last && k.marker) updateMarker(id, last.lat, last.lng, last.timestamp);
             }
-            refreshAll(); if (!SIM && home) fitHomeAndKing(); });
+            refreshAll();
+            if (PARADE) setupParade(); else if (!SIM && home) fitHomeAndKing(); });
 
         // ============================================================
         // 📏 DISTÀNCIA FINS A CASA (el rei reparteix casa per casa, a pas lent)
@@ -1290,6 +1346,7 @@
         }
 
         function updateKingProgress(kingId) {
+            if (PARADE) { paradeProgress(kingId); return renderKing(kingId); }
             const king = kingsState[kingId], route = routeOf(kingId), last = king.trailPoints[king.trailPoints.length - 1];
             king.toHome = null;
             let ahead = null;
@@ -1347,6 +1404,165 @@
         }
 
         // ============================================================
+        // 👑 UN SOL RECORREGUT: quan arriba cada rei on ets i a l'Ajuntament
+        // ============================================================
+        const spotOff = () => {
+            const r = PARADE && ROUTES.find(x => x.coords);
+            if (!home || !r) return Infinity;
+            if (!r.hp) r.hp = projectOnRoute(r, home.lat, home.lng);
+            return r.hp.off;
+        };
+        const lastPoint = king => king.trailPoints[king.trailPoints.length - 1];
+
+        function streetOnRoute(kingId) {
+            const king = kingsState[kingId], route = routeOf(kingId), last = lastPoint(king);
+            const s = route && last && snappedOf(king, route, last);
+            return s ? route.names[s.i + 1] || '' : '';
+        }
+
+        function paradeProgress(kingId) {
+            const king = kingsState[kingId], route = routeOf(kingId), last = lastPoint(king);
+            king.toHome = king.toEnd = null;
+            if (!route || !last) return;
+            const pr = snappedOf(king, route, last) || projectOnRoute(route, last.lat, last.lng);
+            if (pr.off >= 80) { king.toHome = king.toEnd = { status: 'offroute' }; return; }
+            // A la simulació els reis van de pressa, però els minuts són els d'una cavalcada real
+            const measured = SIM ? CONFIG.paradeSpeedMps : routeSpeed(king, route);
+            // Encara al punt de sortida i sense moure's: no es pot dir quan arribarà
+            if (pr.along < 150 && (measured == null || measured < 0.05)) { king.toHome = king.toEnd = { status: 'waiting' }; return; }
+            const estimated = measured == null || measured < 0.1;
+            const speed = Math.max(0.15, Math.min(2, estimated ? CONFIG.paradeSpeedMps : measured));
+            const to = dist => dist < 30 ? { status: 'arrived', dist: Math.max(0, dist) }
+                : { status: 'coming', dist, estimated, eta: new Date(now() + dist / speed * 1000) };
+            king.toEnd = to(route.length - pr.along);
+            if (home) {
+                const ahead = spotOff() > 250 ? null : route.hp.along - pr.along;
+                king.toHome = ahead == null ? { status: 'far' } : ahead < -30 ? { status: 'passed' } : to(ahead);
+            }
+        }
+
+        // Tros de recorregut que ja ha fet el primer rei
+        function drawParadeDone() {
+            const route = ROUTES.find(r => r.coords);
+            if (!route) return;
+            let lead = null;
+            for (const id in kingsState) {
+                const k = kingsState[id], p = lastPoint(k), s = p && snappedOf(k, route, p);
+                if (s && (!lead || s.along > lead.along)) lead = s;
+            }
+            const pts = lead ? [...route.coords.slice(0, lead.i + 1), lead.point] : [];
+            if (route.doneLine) route.doneLine.setLatLngs(pts);
+            else route.doneLine = L.polyline(pts, { color: CONFIG.trailColor, weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(map);
+        }
+
+        function setupParade() {
+            const route = ROUTES.find(r => r.coords);
+            if (!route) return;
+            const tag = (at, text, cls) => L.marker(at, {
+                icon: L.divIcon({ className: '', html: `<div class="place-tag ${cls}">${esc(text)}</div>`, iconSize: [0, 0], iconAnchor: [0, 24] }),
+                interactive: false, keyboard: false,
+            }).addTo(map);
+            tag(route.coords[0], 'Sortida', 'is-start');
+            tag(route.coords[route.coords.length - 1], TOWN.destination, '');
+            drawParadeDone();
+            fitParade();
+        }
+        // Enquadra el recorregut a l'espai que deixen lliure la barra de dalt i la targeta de baix
+        function fitParade() {
+            const route = ROUTES.find(r => r.coords);
+            map.invalidateSize({ pan: false }); // la mida inicial encara comptava el botó flotant
+            if (route) map.fitBounds(L.latLngBounds(nearSpot() ? [...route.coords, [home.lat, home.lng]] : route.coords), { paddingTopLeft: [20, 100], paddingBottomRight: [52, dock.offsetHeight + 40], animate: false });
+        }
+
+        // Cel·la de temps: [text, és una paraula?]
+        function paradeCell(king, t) {
+            if (!king.lastTs || !t) return ['—', true];
+            switch (t.status) {
+                case 'arrived': return ['ja hi és', true];
+                case 'passed': return ['ha passat', true];
+                case 'coming': return [fmtMins(t.eta), false];
+                default: return ['—', true];
+            }
+        }
+        function paradeWhere(king) {
+            if (!king.lastTs) return 'Esperant senyal…';
+            const st = king.toEnd && king.toEnd.status;
+            return st === 'waiting' ? 'Encara no ha sortit' : st === 'offroute' ? 'Fora del recorregut' : king.currentStreet;
+        }
+        const shortStreet = s => s.replace(/^Avinguda /, 'Av. ').replace(/^Carrer /, 'C. ').replace(/^Plaça /, 'Pl. ');
+        const nearSpot = () => !!home && spotOff() <= 250;
+
+        function paradeCardHTML() {
+            const near = nearSpot();
+            const cell = c => `<span class="pr-t${c[1] ? ' is-word' : ''}">${esc(c[0])}</span>`;
+            const rows = Object.keys(kingsState).map(id => {
+                const k = kingsState[id], stale = k.lastTs && now() - k.lastTs > 4 * 60 * 1000;
+                return `<button type="button" class="pr-row" style="--c:${k.color}" data-king="${id}"><span class="pr-disc">${k.icon}</span>`
+                    + `<span class="pr-who"><span class="pr-name">${esc(k.name)}</span><span class="pr-street">${stale ? 'Sense senyal recent · ' : ''}${esc(shortStreet(paradeWhere(k)))}</span></span>`
+                    + (near ? cell(paradeCell(k, k.toHome)) : '') + cell(paradeCell(k, k.toEnd)) + '</button>';
+            }).join('');
+            const foot = !home ? '<button type="button" class="pr-cta" data-open-home>Marca on et situes</button>'
+                : near || !routesLoaded ? '' : '<p class="pr-note">El punt que has marcat és lluny del recorregut.</p><button type="button" class="pr-cta" data-open-home>Canviar el punt</button>';
+            return `<div class="parade-card${near ? '' : ' no-spot'}"><div class="pr-head"><span></span><span>Arriben en…</span>${near ? '<b>On ets</b>' : ''}<b>${esc(TOWN.destination)}</b></div>${rows}${foot}</div>`;
+        }
+
+        function paradeKingSheetHTML(kingId) {
+            const king = kingsState[kingId], h = king.toHome, e = king.toEnd, near = nearSpot(), dest = esc(TOWN.destination);
+            const at = t => !t ? '—' : t.eta ? '~' + fmtClock(t.eta) : t.status === 'arrived' ? 'Ja hi és' : t.status === 'passed' ? 'Ja ha passat' : '—';
+            const dist = t => t && t.dist != null ? fmtDist(t.dist) : '—';
+            const main = near && h && h.status === 'coming' ? `Arriba on ets en ${fmtMins(h.eta)}`
+                : near && h && h.status === 'arrived' ? 'Ja és on ets'
+                : e && e.status === 'coming' ? `Arriba a l'${TOWN.destination} en ${fmtMins(e.eta)}`
+                : e && e.status === 'arrived' ? `Ja és a l'${TOWN.destination}` : paradeWhere(king);
+            return `<div class="sheet__head" style="--c:${king.color}">
+                    <span class="sheet__swatch"></span><h2 id="sheetTitle">${esc(king.name)}</h2>
+                    <button class="sheet__close" data-close aria-label="Tancar">&times;</button>
+                </div>
+                <p class="sheet__peek">${esc(main)}</p>
+                <div class="sheet__fold"><div class="sheet__foldin">
+                <div><div class="sheet__big">${esc(main)}</div>
+                    ${e && e.status === 'coming' ? `<div class="sheet__note">Ara passa per: ${esc(king.currentStreet)}${e.estimated ? ' · temps aproximat' : ''}</div>` : ''}</div>
+                <dl class="facts">
+                    ${near ? `<div><dt>Distància fins on ets</dt><dd>${dist(h)}</dd></div><div><dt>Passa per on ets</dt><dd>${at(h)}</dd></div>` : ''}
+                    <div><dt>Distància fins a l'${dest}</dt><dd>${dist(e)}</dd></div><div><dt>Arriba a l'${dest}</dt><dd>${at(e)}</dd></div>
+                    <div><dt>Últim senyal</dt><dd data-age="${king.lastTs || ''}">${king.lastTs ? fmtAge(king.lastTs) : '—'}</dd></div>
+                </dl>
+                <button class="sheet__go" data-go="${kingId}">Veure al mapa</button>
+                ${near ? '' : `<button class="sheet__alt" data-home-pick>${home ? 'Canviar on et situes' : 'Marcar on et situes'}</button>`}
+                </div></div>`;
+        }
+
+        function paradeSpotSheetHTML() {
+            const near = nearSpot();
+            return `<div class="sheet__head">
+                    <span class="sheet__swatch" style="--c:var(--gold)"></span><h2 id="sheetTitle">On et situes</h2>
+                    <button class="sheet__close" data-close aria-label="Tancar">&times;</button>
+                </div>
+                <p class="sheet__peek">${!home ? 'Toca per marcar on et situes' : near ? 'Punt marcat al recorregut' : 'El punt és lluny del recorregut'}</p>
+                <div class="sheet__fold"><div class="sheet__foldin">
+                <p class="sheet__note">${!home ? "Marca des d'on veuràs passar els Reis i et direm quant falta perquè hi arribin. Es desa només al teu dispositiu."
+                    : near ? 'La targeta del mapa et diu quant falta perquè cada rei arribi on ets.'
+                    : 'El recorregut passa a més de 250 m del punt que has marcat. Tria un punt més a prop.'}</p>
+                <p class="sheet__note" id="geoMsg" role="status"></p>
+                <button class="sheet__go" data-home-pick>${home ? 'Canviar al mapa' : 'Triar al mapa'}</button>
+                <button class="sheet__alt" data-home-geo>Fer servir la meva ubicació</button>
+                ${home ? '<button class="sheet__alt" data-home-clear>Treure el punt</button>' : ''}
+                </div></div>`;
+        }
+
+        if (PARADE) {
+            homeFab.innerHTML = PIN_SVG;
+            homeFab.title = 'On et situes';
+            homeFab.setAttribute('aria-label', 'On et situes');
+            pickbar.querySelector('span').textContent = 'Toca el mapa on et situes';
+            const more = document.querySelector('#consent details p');
+            more.innerHTML = more.innerHTML
+                .replace('quina ruta tens a casa (mai la ubicació exacta)', 'si marques on et situes (mai la ubicació exacta)')
+                .replace("La ubicació de casa teva i el rei que segueixes es desen només al teu dispositiu i no s'envien enlloc", "El punt on et situes es desa només al teu dispositiu i no s'envia enlloc");
+            if (SIM) document.querySelector('.footer').replaceChildren(`Simulació amb dades d'exemple. El ${TOWN.eventLabel} hi veuràs els Reis en directe.`, document.getElementById('privacyBtn'));
+        }
+
+        // ============================================================
         // 🧭 DOCK + MODAL
         // ============================================================
         const dock = document.getElementById('dock');
@@ -1390,16 +1606,17 @@
             const chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
             if (dockMin) {
                 // Minimitzat: només una pastilla petita que es torna a ampliar amb un toc
-                const label = f ? esc(kingsState[f].name) : 'Marca on vius';
+                const label = PARADE ? 'Quan arriben els Reis' : f ? esc(kingsState[f].name) : 'Marca on vius';
                 setHTMLKeepFocus(dock, `<button class="dock-pill" data-dock-max aria-label="Ampliar: ${label}" role="listitem"><svg class="dock-pill__up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>${label}</button>`);
                 return;
             }
-            const inner = f ? cardHTML(f)
+            const inner = PARADE ? paradeCardHTML() : f ? cardHTML(f)
                 : '<button class="track-cta" data-open-home><strong>Marca on vius</strong><span>i et direm quan arriba el rei a casa teva</span></button>';
             setHTMLKeepFocus(dock, `<div class="dock-item" role="listitem">${inner}<button class="dock-min" data-dock-min aria-label="Minimitzar">${chev}</button></div>`);
         }
 
         function kingSheetHTML(kingId) {
+            if (PARADE) return paradeKingSheetHTML(kingId);
             const king = kingsState[kingId], t = king.toHome;
             const where = king.lastTs ? esc(king.currentStreet) : 'Encara sense senyal';
             const [main, detail] = homeMessage(king);
@@ -1432,6 +1649,7 @@
         }
 
         function homeSheetHTML() {
+            if (PARADE) return paradeSpotSheetHTML();
             const route = homeKing && ROUTES.find(r => r.tracker === homeKing);
             const note = !home
                 ? 'Marca on vius i et direm quant falta perquè arribi el rei a casa teva. Es desa només al teu dispositiu.'
@@ -1544,7 +1762,55 @@
         // ============================================================
         // 🎬 SIMULACIÓ (?sim=1): reis recorrent la seva ruta, sense dades reals
         // ============================================================
+        // Un sol recorregut: els tres reis en fila, des de la sortida fins a l'Ajuntament, i torna a començar
+        async function startParadeSimulation() {
+            await Promise.all(ROUTES.map(r => r.ready));
+            loadingOverlay.classList.add('hidden');
+            // El dia de la Cavalcada la pàgina passa sola al directe (i es refresca si es canvien rutes o reis des de /admin)
+            setInterval(async () => {
+                if (document.visibilityState !== 'visible' || picking) return;
+                try { reloadIfChanged(await (await fetch('api/latest')).json()); } catch (e) { /* es torna a provar */ }
+            }, 30000 + Math.random() * 15000);
+
+            const route = ROUTES.find(r => r.coords);
+            if (!route) return;
+            const TICK = 1500, SPEED = 7, GAP = route.length * 0.09, ids = Object.keys(kingsState);
+            let lead = route.length * 0.3, pause = 0;
+            const step = () => {
+                const ts = Date.now();
+                ids.forEach((id, i) => {
+                    const [lat, lng] = pointAt(route, Math.max(0, lead - i * GAP)), tp = kingsState[id].trailPoints;
+                    if (tp.length > 40) tp.splice(0, tp.length - 40); // aquí només cal la posició, no l'historial
+                    addTrailPoint(id, lat, lng, ts);
+                    updateMarker(id, lat, lng, ts);
+                });
+            };
+            step();
+            setInterval(() => {
+                if (document.visibilityState !== 'visible') return;
+                if (lead - (ids.length - 1) * GAP >= route.length) { // ja són tots a l'Ajuntament: pausa i torna a començar
+                    if (++pause < 6) return;
+                    pause = 0;
+                    lead = ids.length * GAP;
+                    ids.forEach(id => { kingsState[id].trailPoints.length = 0; });
+                } else lead += SPEED * TICK / 1000;
+                step();
+            }, TICK);
+        }
+
+        // Recarrega si el servidor ha canviat de mode o de configuració (com a molt un cop cada 30 s)
+        function reloadIfChanged(d) {
+            const modeChanged = d.mode && d.mode !== APP_CONFIG.mode && !FORCE_LIVE && !new URLSearchParams(location.search).has('sim');
+            if (!modeChanged && !(Number.isFinite(d.cfgv) && d.cfgv !== APP_CONFIG.version)) return false;
+            let last = 0; try { last = Number(sessionStorage.getItem('ro_cfgreload')) || 0; } catch (e) { /* res */ }
+            if (Date.now() - last < 30000) return false;
+            try { sessionStorage.setItem('ro_cfgreload', String(Date.now())); } catch (e) { /* res */ }
+            location.reload();
+            return true;
+        }
+
         async function startSimulation() {
+            if (PARADE) return startParadeSimulation();
             await Promise.all(ROUTES.map(r => r.ready));
             const runs = ROUTES.filter(r => r.tracker && r.coords).map((r, i) => ({
                 kingId: r.tracker, route: r, along: r.length * (0.12 + i * 0.17) % r.length, speed: 7 + i * 1.5,
@@ -1616,7 +1882,7 @@
         }
 
         function track(type, extra) {
-            if (SIM) return;
+            if (SIM && !TOWN) return;
             try {
                 const body = JSON.stringify({ t: type, s: sessionId, v: visitorId(), c: consentState(), ...extra });
                 if (!(navigator.sendBeacon && navigator.sendBeacon('api/hit', new Blob([body], { type: 'application/json' })))) {
@@ -1644,7 +1910,7 @@
         });
         document.getElementById('privacyBtn').addEventListener('click', () => showConsent(true));
         consentEl.addEventListener('keydown', e => { if (e.key === 'Escape') consentEl.classList.remove('is-open'); });
-        if (consentState() === null && !SIM) showConsent(false);
+        if (consentState() === null && (!SIM || TOWN)) showConsent(false);
 
         // Errors inesperats del navegador: només es compta que n'hi ha hagut (màx. 3 per sessió), sense detalls ni dades
         let errSent = 0;
@@ -1750,6 +2016,7 @@
                         if (Date.now() - last > 30000) { try { sessionStorage.setItem('ro_epreload', String(Date.now())); } catch (e) { /* res */ } location.reload(); return; }
                     }
                 }
+                if (TOWN && reloadIfChanged(data)) return;
                 // Si s'han canviat rutes o reis des de /admin, es recarrega (com a molt un cop cada 30 s)
                 if (!SIM && Number.isFinite(data.cfgv) && data.cfgv !== APP_CONFIG.version && APP_CONFIG !== DEFAULT_CONFIG) {
                     let last = 0; try { last = Number(sessionStorage.getItem('ro_cfgreload')) || 0; } catch (e) { /* res */ }

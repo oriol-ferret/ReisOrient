@@ -7,11 +7,17 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const querystring = require('querystring');
 const gps = require('./gps');
+const towns = require('./towns');
 
 // ============================================================
 // Configuració (tot opcional via variables d'entorn)
 // ============================================================
 const PORT = process.env.PORT || 8080;
+// Sense TOWN: instància principal (La Roca, /tracker), que a més engega un procés per a cada poble de towns.js.
+// Amb TOWN: un d'aquests processos fills (només escolta a 127.0.0.1 i rep les peticions de gateway.js).
+const TOWN = process.env.TOWN ? towns[process.env.TOWN] : null;
+if (process.env.TOWN && !TOWN) { console.error(`TOWN desconegut: ${process.env.TOWN}`); process.exit(1); }
+const BASE = TOWN ? TOWN.base : '/tracker';
 const DATA_DIR = process.env.DATA_PATH || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'data.json');
 const HISTORY_MS = (Number(process.env.HISTORY_HOURS) || 24) * 3600 * 1000; // historial màxim
@@ -147,9 +153,9 @@ const slim = ([ts, lat, lng]) => [Math.round(ts / 1000) * 1000, Math.round(lat *
 
 const builders = {
     // Historial compacte per a la càrrega inicial: { kings: { Rei: [[ts,lat,lng],...] } }
-    state: () => ({ ep: trailEpoch, cfgv: appConfig.get().version, kings: Object.fromEntries([...kings].map(([id, a]) => [id, downsample(a, MAX_STATE_POINTS).map(slim)])) }),
+    state: () => ({ ep: trailEpoch, cfgv: appConfig.get().version, ...townState(), kings: Object.fromEntries([...kings].map(([id, a]) => [id, downsample(a, MAX_STATE_POINTS).map(slim)])) }),
     // Només l'última posició de cada rei (resposta minúscula per al polling)
-    latest: () => ({ ep: trailEpoch, cfgv: appConfig.get().version, kings: Object.fromEntries([...kings].filter(([, a]) => a.length).map(([id, a]) => [id, slim(a[a.length - 1])])) }),
+    latest: () => ({ ep: trailEpoch, cfgv: appConfig.get().version, ...townState(), kings: Object.fromEntries([...kings].filter(([, a]) => a.length).map(([id, a]) => [id, slim(a[a.length - 1])])) }),
     // Format antic, per compatibilitat amb /data.json
     legacy: () => {
         const out = {};
@@ -248,8 +254,8 @@ async function readStatic(file, ext) {
     const isPage = file === path.join(__dirname, 'index.html') || file === path.join(__dirname, 'admin.html');
     if (file === path.join(__dirname, 'index.html')) {
         // Configuració (reis i rutes) incrustada: el mapa la té des del primer instant, sense una petició més
-        const json = JSON.stringify(appConfig.publicConfig()).replace(/</g, '\\u003c');
-        body = Buffer.from(body.toString('utf8').replace('__APP_CONFIG__', () => json), 'utf8');
+        const json = JSON.stringify({ ...appConfig.publicConfig(), ...townPublic() }).replace(/</g, '\\u003c');
+        body = Buffer.from(townHead(body.toString('utf8')).replace('__APP_CONFIG__', () => json), 'utf8');
     }
     const entry = {
         at: Date.now(), body, ext,
@@ -514,6 +520,8 @@ function clientIp(req) {
 // Geocodificació inversa (nom del carrer) amb memòria cau i cua d'1 petició/s cap a Nominatim
 // ============================================================
 const GEO_URL = process.env.GEOCODER_URL || 'https://nominatim.openstreetmap.org/reverse';
+// Els processos dels pobles van més a poc a poc: entre tots no s'ha de passar d'1 petició/s a Nominatim
+const GEO_INTERVAL_MS = TOWN ? 5000 : 1100;
 const GEO_UA = `ReisOrient/1.0 (+https://github.com/oriol-ferret/ReisOrient${process.env.NOMINATIM_EMAIL ? '; ' + process.env.NOMINATIM_EMAIL : ''})`;
 const GEO_BBOX = (process.env.GEO_BBOX || '40.4,0.1,42.9,3.4').split(',').map(Number); // minLat,minLon,maxLat,maxLon
 // Zona permesa: l'entorn de les rutes (+~600 m). Així l'endpoint no serveix de proxy obert a tot el món.
@@ -531,7 +539,7 @@ function geocode(lat, lon) {
     if (geoQueued >= 15) return Promise.resolve(undefined); // saturat: el client ho reintenta
     geoQueued++;
     const p = geoChain = geoChain.then(async () => {
-        const wait = geoLastAt + 1100 - Date.now();
+        const wait = geoLastAt + GEO_INTERVAL_MS - Date.now();
         if (wait > 0) await new Promise(r => setTimeout(r, wait));
         geoLastAt = Date.now();
         try {
@@ -601,15 +609,50 @@ function applyZone(cfg) {
     TILE_ZONE = [GEO_ZONE[0] - 0.026, GEO_ZONE[1] - 0.039, GEO_ZONE[2] + 0.026, GEO_ZONE[3] + 0.039];
 }
 const appConfig = configMod.create({
-    dataDir: DATA_DIR, rootDir: __dirname,
+    dataDir: DATA_DIR, rootDir: __dirname, defaults: TOWN,
     onChange: cfg => {
         applyZone(cfg);
         version++; for (const k in snapCache) delete snapCache[k]; // els clients veuen el canvi (cfgv) al següent sondeig
         staticCache.clear();                                           // l'HTML porta la configuració incrustada
     },
 });
+
+// ---------- Pobles (TOWN): simulació o directe en un sol enllaç ----------
+// auto → directe només dins de l'interval de l'esdeveniment; es pot forçar des de /admin (sim | live).
+const fmtTown = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+function townMode() {
+    const m = appConfig.get().mode;
+    if (m === 'sim' || m === 'live') return m;
+    const p = Object.fromEntries(fmtTown.formatToParts(new Date()).map(x => [x.type, x.value]));
+    const t = `${p.month}-${p.day}T${p.hour}`;
+    return t >= TOWN.event.from && t < TOWN.event.to ? 'live' : 'sim';
+}
+function townState() { return TOWN ? { mode: townMode() } : {}; }
+function townPublic() {
+    if (!TOWN) return {};
+    const { id, name, parade, destination, center, zoom, speedMps, event } = TOWN;
+    return { mode: townMode(), town: { id, name, parade, destination, center, zoom, speedMps, eventLabel: event.label } };
+}
+// Títol i descripció propis (també per a la previsualització de l'enllaç a WhatsApp i xarxes)
+function townHead(html) {
+    if (!TOWN) return html;
+    return html
+        .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(TOWN.title)}</title>\n    <meta property="og:title" content="${esc(TOWN.title)}">\n    <meta property="og:description" content="${esc(TOWN.description)}">`)
+        .replace(/(<meta name="description"\s+content=")[^"]*"/, (_, a) => `${a}${esc(TOWN.description)}"`)
+        .replace('<div class="header__subtitle">Seguiment en temps real</div>', () => `<div class="header__subtitle">${esc(TOWN.name)}</div>`);
+}
+if (TOWN) {
+    let lastMode = townMode();
+    setInterval(() => { // en canviar de mode, les pàgines obertes ho veuen al següent sondeig i es recarreguen
+        const m = townMode();
+        if (m === lastMode) return;
+        lastMode = m; version++; for (const k in snapCache) delete snapCache[k]; staticCache.clear();
+        console.log(`[MODE] ${TOWN.name}: ${m === 'live' ? 'directe' : 'simulació'}`);
+    }, 5000).unref();
+}
+
 const ADMIN_KEY = process.env.ADMIN_KEY || STATS_KEY; // si no hi ha ADMIN_KEY, es reutilitza STATS_KEY
-const adminApi = adminMod.create({ config: appConfig, adminKey: ADMIN_KEY, limited, clientIp, safeEqual, trails: { list: trailsInfo, clear: clearTrails } });
+const adminApi = adminMod.create({ cookieName: TOWN ? 'ro_admin_' + TOWN.id : 'ro_admin', town: TOWN, config: appConfig, adminKey: ADMIN_KEY, limited, clientIp, safeEqual, trails: { list: trailsInfo, clear: clearTrails } });
 const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
 const lat2y = (lat, z) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
 // PROVA TEMPORAL: TILE_UNLIMITED=1 desactiva el límit de zona i zoom (qualsevol lloc del món). Treure la variable per tornar-hi.
@@ -699,17 +742,22 @@ async function handleTile(req, res, z, x, y) {
 async function handle(req, res) {
     const u = new URL(req.url, 'http://localhost');
     let pathname = u.pathname;
+    const townHit = gateway && gateway.find(pathname);
+    if (townHit) return gateway.proxy(townHit, req, res);
     const query = Object.fromEntries(u.searchParams);
     for (const k in SEC_HEADERS) res.setHeader(k, SEC_HEADERS[k]);
     // HSTS només si la petició va per HTTPS (via el proxy); mai a localhost/HTTP
     if (String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https') res.setHeader('Strict-Transport-Security', 'max-age=15552000');
 
     // /tracker (sense barra) -> /tracker/ només per a navegadors, no per als pings de Traccar
-    if (pathname === '/tracker' && req.method !== 'POST' && !query.id) {
-        res.writeHead(301, { Location: '/tracker/' });
+    // (es conserva la cerca perquè ?src=cartell no es perdi)
+    if (pathname === BASE && req.method !== 'POST' && !query.id) {
+        res.writeHead(301, { Location: BASE + '/' + u.search });
         return res.end();
     }
-    if (pathname.startsWith('/tracker/')) pathname = pathname.substring(8);
+    if (pathname.startsWith(BASE + '/')) pathname = pathname.substring(BASE.length);
+    // Als pobles hi ha un sol enllaç: la simulació surt a la pàgina principal quan toca
+    if (TOWN && (pathname === '/demo' || pathname === '/demo/')) { res.writeHead(302, { Location: BASE + '/' }); return res.end(); }
     if (pathname === '/') pathname = '/index.html';
     // /demo és la mateixa interfície en mode simulació (el client la detecta pel camí). Sense barra final,
     // perquè les URL relatives (api/…, rutes) funcionin igual.
@@ -781,6 +829,8 @@ async function handle(req, res) {
     sendBuf(req, res, f, MIMES[target.ext], cc);
 }
 
+const gateway = TOWN || process.env.DISABLE_TOWNS === '1' ? null : require('./gateway').create({ towns, dataDir: DATA_DIR, clientIp });
+
 const server = http.createServer((req, res) => {
     handle(req, res).catch(e => {
         console.error('[HTTP] error', e);
@@ -795,15 +845,27 @@ server.on('clientError', (err, socket) => socket.destroy());
 
 process.on('uncaughtException', e => console.error('[FATAL]', e));
 process.on('unhandledRejection', e => console.error('[FATAL]', e));
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+let stopping = false;
+function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    const townsClosed = gateway ? gateway.close() : Promise.resolve(); // cada poble desa les seves dades
     flushSync();
     try { fs.writeFileSync(STATS_FILE + '.tmp', JSON.stringify(stats)); fs.renameSync(STATS_FILE + '.tmp', STATS_FILE); } catch (e) { /* res */ }
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 3000).unref(); // no esperar connexions keep-alive
-});
+    server.close(() => townsClosed.then(() => process.exit(0)));
+    setTimeout(() => process.exit(0), TOWN ? 2000 : 3000).unref(); // no esperar connexions keep-alive
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, shutdown);
+if (TOWN && process.send) {
+    process.on('message', m => { if (m && m.shutdown) shutdown(); });
+    process.on('disconnect', shutdown); // el procés principal ha mort: no es queda orfe
+}
 
 if (!PING_TOKEN) console.warn('[SEGURETAT] PING_TOKEN no definit: qualsevol pot enviar posicions falses. Defineix PING_TOKEN i afegeix ?token=... a la URL de Traccar.');
 if (!STATS_KEY) console.log('[INFO] STATS_KEY no definit: /stats desactivat.');
 try { fs.accessSync(DATA_DIR, fs.constants.W_OK); } catch (e) { console.error(`[DB] ${DATA_DIR} no és escrivible: les posicions NO es desaran entre reinicis.`); }
 
-server.listen(PORT, '0.0.0.0', () => console.log(`Servidor escoltant al port ${PORT}`));
+server.listen(PORT, TOWN ? '127.0.0.1' : '0.0.0.0', () => {
+    console.log(`Servidor ${TOWN ? `de ${TOWN.name} ` : ''}escoltant al port ${server.address().port}`);
+    if (TOWN && process.send) process.send({ port: server.address().port });
+});
