@@ -14,7 +14,10 @@ module.exports = {
         base: '/reisorient',
         name: 'Vilafranca del Penedès',
         title: 'Cavalcada de Reis · Vilafranca del Penedès',
-        description: "Segueix en directe on són els Reis Mags i quant falta perquè arribin on ets i a l'Ajuntament de Vilafranca.",
+        description: 'Mira on són els Reis i quant falta perquè arribin.',
+        // Targeta de compartir (WhatsApp, xarxes): calen adreces absolutes. Si es canvia la imatge, puja el ?v= perquè no en surti la vella.
+        url: 'https://mountainsolutions.es/reisorient/',
+        image: { file: 'share/vilafranca.jpg?v=1', width: 1200, height: 630, alt: "Mapa de Vilafranca amb els tres Reis de camí a l'Ajuntament" },
         parade: true,
         destination: 'Ajuntament',
         center: [41.3455, 1.6944],

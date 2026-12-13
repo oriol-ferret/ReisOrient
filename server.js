@@ -217,6 +217,7 @@ function resolveStatic(p) {
     if (!MIMES[ext]) return null;
     const ok = /^\/(index|admin)\.html$/.test(decoded)
         || /^\/[\w.-]+\.geojson$/.test(decoded)
+        || /^\/share\/[\w-]+\.jpg$/.test(decoded)
         || /^\/vendor\/[\w\/.-]+$/.test(decoded)
         || (process.env.SERVE_PROMO === '1' && /^\/promo-video\/[\w\/.-]+$/.test(decoded));
     return ok ? { file: path.join(__dirname, decoded), ext } : null;
@@ -636,8 +637,15 @@ function townPublic() {
 // Títol i descripció propis (també per a la previsualització de l'enllaç a WhatsApp i xarxes)
 function townHead(html) {
     if (!TOWN) return html;
+    const meta = (k, v) => `\n    <meta ${k.startsWith('og:') ? 'property' : 'name'}="${k}" content="${esc(String(v))}">`;
+    const { image: img, url } = TOWN;
+    const card = meta('og:type', 'website') + meta('og:locale', 'ca_ES') + meta('og:url', url)
+        + meta('og:title', TOWN.title) + meta('og:description', TOWN.description)
+        + meta('og:image', url + img.file) + meta('og:image:type', 'image/jpeg')
+        + meta('og:image:width', img.width) + meta('og:image:height', img.height) + meta('og:image:alt', img.alt)
+        + meta('twitter:card', 'summary_large_image');
     return html
-        .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(TOWN.title)}</title>\n    <meta property="og:title" content="${esc(TOWN.title)}">\n    <meta property="og:description" content="${esc(TOWN.description)}">`)
+        .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(TOWN.title)}</title>${card}`)
         .replace(/(<meta name="description"\s+content=")[^"]*"/, (_, a) => `${a}${esc(TOWN.description)}"`)
         .replace('<div class="header__subtitle">Seguiment en temps real</div>', () => `<div class="header__subtitle">${esc(TOWN.name)}</div>`);
 }
