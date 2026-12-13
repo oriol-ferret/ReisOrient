@@ -796,9 +796,15 @@
             route.ready = (route.file ? fetch(route.file) : Promise.reject(new Error('sense traçat')))
                 .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
                 .then(data => {
+                    if (PARADE) {
+                        // Una sola línia (els trams semitransparents es veurien doblats a cada unió) i no clicable:
+                        // en tocar-la, el navegador hi dibuixaria el requadre de focus
+                        prepareRoute(route, data);
+                        L.polyline(route.coords, { color: route.color, weight: 7, opacity: 0.8, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layer);
+                        return;
+                    }
                     L.geoJSON(data, {
-                        style: PARADE ? { color: route.color, weight: 7, opacity: 0.8, lineCap: 'round', lineJoin: 'round' }
-                            : { color: route.color, weight: 4, opacity: route.tracker ? 0.3 : 0.7, dashArray: '6, 6', lineCap: 'round' },
+                        style: { color: route.color, weight: 4, opacity: route.tracker ? 0.3 : 0.7, dashArray: '6, 6', lineCap: 'round' },
                         onEachFeature: (_, l) => l.bindTooltip(route.name, { sticky: true, className: 'route-tip' }),
                     }).addTo(layer);
                     prepareRoute(route, data);
